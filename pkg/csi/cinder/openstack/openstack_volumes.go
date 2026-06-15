@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,7 +61,11 @@ const (
 	VolumeAppendVolumeMetadata = "appendVolumeMetadata"
 )
 
-var volumeErrorStates = [...]string{"error", "error_extending", "error_deleting"}
+var (
+	volumeErrorStates          = [...]string{"error", "error_extending", "error_deleting"}
+	singleAttachVolumeStatuses = []string{VolumeAvailableStatus}
+	multiAttachVolumeStatuses  = []string{VolumeAvailableStatus, VolumeInUseStatus}
+)
 
 // CreateVolume creates a volume of given size
 func (os *OpenStack) CreateVolume(ctx context.Context, opts *volumes.CreateOpts, schedulerHints volumes.SchedulerHintOptsBuilder) (*volumes.Volume, error) {
@@ -208,8 +213,6 @@ func (os *OpenStack) GetVolume(ctx context.Context, volumeID string) (*volumes.V
 
 // AttachVolume attaches given cinder volume to the compute
 func (os *OpenStack) AttachVolume(ctx context.Context, instanceID, volumeID string) (string, error) {
-	computeServiceClient := os.compute
-
 	volume, err := os.GetVolume(ctx, volumeID)
 	if err != nil {
 		return "", err
@@ -222,7 +225,10 @@ func (os *OpenStack) AttachVolume(ctx context.Context, instanceID, volumeID stri
 		}
 	}
 
+	allowedStatuses := singleAttachVolumeStatuses
+	computeServiceClient := os.compute
 	if volume.Multiattach {
+		allowedStatuses = multiAttachVolumeStatuses
 		// For multiattach volumes, supported compute api version is 2.60
 		// Init a local thread safe copy of the compute ServiceClient
 		computeServiceClient, err = openstack.NewComputeV2(os.compute.ProviderClient, os.epOpts)
@@ -232,12 +238,16 @@ func (os *OpenStack) AttachVolume(ctx context.Context, instanceID, volumeID stri
 		computeServiceClient.Microversion = "2.60"
 	}
 
-	mc := metrics.NewMetricContext("volume", "attach")
+	if !slices.Contains(allowedStatuses, volume.Status) {
+		return "", fmt.Errorf("volume %s is in %s status, volume must be %s", volumeID, volume.Status, strings.Join(allowedStatuses, " or "))
+	}
+
+	mcAttach := metrics.NewMetricContext("volume", "attach")
 	_, err = volumeattach.Create(ctx, computeServiceClient, instanceID, &volumeattach.CreateOpts{
 		VolumeID: volume.ID,
 	}).Extract()
 
-	if mc.ObserveRequest(err) != nil {
+	if mcAttach.ObserveRequest(err) != nil {
 		return "", fmt.Errorf("failed to attach %s volume to %s compute: %v", volumeID, instanceID, err)
 	}
 
