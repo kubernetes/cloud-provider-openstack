@@ -25,4 +25,5 @@ const (
 	eventLBRename                      = "LoadBalancerRename"
 	eventLBLbMethodUnknown             = "LoadBalancerLbMethodUnknown"
 	eventLBPoolEnableTLSIgnored        = "LoadBalancerPoolEnableTLSIgnored"
+	eventLBClusterIDConflict           = "LoadBalancerClusterIDConflict"
 )
