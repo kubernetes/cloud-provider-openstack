@@ -92,13 +92,19 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 
 	accessibleTopologyReq := req.GetAccessibilityRequirements()
 	ignoreVolumeAZ := cloud.GetBlockStorageOpts().IgnoreVolumeAZ
+	// Per-SC opt-out for volume types that are not AZ-bound: the volume
+	// behaves as if topology were disabled — no AZ is stamped and no topology
+	// is reported, so the PV gets no node affinity and the volume can be
+	// attached from any AZ.
+	crossAZ := volParams[openstack.VolumeCrossAZ] == "true"
+	topologyEnabled := cs.Driver.withTopology && !crossAZ
 
 	// First check if volAvailability is already specified, if not get preferred from Topology
 	// Required, in case vol AZ is different from node AZ
 	var volAvailability string
 	if volParams[openstack.VolumeAvailabilityZone] != "" {
 		volAvailability = volParams[openstack.VolumeAvailabilityZone]
-	} else if cs.Driver.withTopology && accessibleTopologyReq != nil {
+	} else if topologyEnabled && accessibleTopologyReq != nil {
 		volAvailability = sharedcsi.GetAZFromTopology(topologyKey, accessibleTopologyReq)
 	}
 
@@ -120,7 +126,7 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 			return nil, status.Error(codes.AlreadyExists, "Volume Already exists with same name and different capacity")
 		}
 		klog.V(4).Infof("Volume %s already exists in Availability Zone: %s of size %d GiB", vols[0].ID, vols[0].AvailabilityZone, vols[0].Size)
-		accessibleTopology := getTopology(&vols[0], accessibleTopologyReq, cs.Driver.withTopology, ignoreVolumeAZ)
+		accessibleTopology := getTopology(&vols[0], accessibleTopologyReq, topologyEnabled, ignoreVolumeAZ)
 		existingVolCtx := map[string]string{}
 		if mkfsOptions := volParams["mkfs-options"]; mkfsOptions != "" {
 			existingVolCtx["mkfs-options"] = mkfsOptions
@@ -266,7 +272,7 @@ func (cs *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 
 	klog.V(4).Infof("CreateVolume: Successfully created volume %s in Availability Zone: %s of size %d GiB", vol.ID, vol.AvailabilityZone, vol.Size)
 
-	accessibleTopology := getTopology(vol, accessibleTopologyReq, cs.Driver.withTopology, ignoreVolumeAZ)
+	accessibleTopology := getTopology(vol, accessibleTopologyReq, topologyEnabled, ignoreVolumeAZ)
 
 	return getCreateVolumeResponse(vol, volCtx, accessibleTopology), nil
 }
