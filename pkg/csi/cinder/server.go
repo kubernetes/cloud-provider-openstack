@@ -50,6 +50,12 @@ type nonBlockingGRPCServer struct {
 }
 
 func (s *nonBlockingGRPCServer) Start(endpoint string, ids csi.IdentityServer, cs csi.ControllerServer, ns csi.NodeServer) {
+	// Create the server before serve runs, so Stop and ForceStop never see
+	// a nil server when they are called before serve gets to Serve.
+	opts := []grpc.ServerOption{
+		grpc.UnaryInterceptor(logGRPC),
+	}
+	s.server = grpc.NewServer(opts...)
 
 	s.wg.Add(1)
 
@@ -88,11 +94,7 @@ func (s *nonBlockingGRPCServer) serve(endpoint string, ids csi.IdentityServer, c
 		klog.Fatalf("Failed to listen: %v", err)
 	}
 
-	opts := []grpc.ServerOption{
-		grpc.UnaryInterceptor(logGRPC),
-	}
-	server := grpc.NewServer(opts...)
-	s.server = server
+	server := s.server
 
 	if ids != nil {
 		csi.RegisterIdentityServer(server, ids)
