@@ -166,7 +166,7 @@ These configuration options pertain to block storage and should appear in the `[
 * `rescan-on-resize`
   Optional. Set to `true` to rescan block device and verify its size before expanding the filesystem. Not all hypervisors have a `/sys/class/block/XXX/device/rescan` location, therefore if you enable this option and your hypervisor doesn't support this, you'll get a warning log on resize event. It is recommended to disable this option in this case. Defaults to `false`
 * `ignore-volume-az`
-  Optional. Set to `true` if your set of Block Storage (Cinder) AZs does not match your set of Compute (Nova) AZs and you are manually setting the `topology` parameter on your Storage Class(es). For more information, refer to [When trying to use the topology feature, pods are not able to schedule](./troubleshooting.md#when-trying-to-use-the-topology-feature-pods-are-not-able-to-schedule). Defaults to `false`.
+  Optional. Set to `true` if your set of Block Storage (Cinder) AZs does not match your set of Compute (Nova) AZs and you are manually setting the `topology` parameter on your Storage Class(es). For more information, refer to [When trying to use the topology feature, pods are not able to schedule](./troubleshooting.md#when-trying-to-use-the-topology-feature-pods-are-not-able-to-schedule). Defaults to `false`. For volume types that are not AZ-bound, prefer the per-StorageClass `cross-az` parameter, which also creates the volume without an AZ and removes the PV node affinity entirely.
 * `ignore-volume-microversion`
   Optional. Set to `true` only when your cinder microversion is older than 3.34. This might cause some features to not work as expected, but aims to allow basic operations like creating a volume. Defaults to `false`
 
@@ -294,6 +294,7 @@ helm install cinder-csi --namespace kube-system ./charts/cinder-csi-plugin
 |-------------------------   |-----------------------|-----------------|-----------------|
 | StorageClass `parameters`  | `availability`          | `nova`          | String. Volume Availability Zone |
 | StorageClass `parameters`  | `type`                  | Empty String    | String. Name/ID of Volume type. Corresponding volume type should exist in cinder     |
+| StorageClass `parameters`  | `cross-az`              | `false`         | Set to `true` for volume types that are not AZ-bound (e.g. multi-AZ or global backends that can be attached from any AZ). The volume is created without an availability zone and no topology is reported for it, so the PV gets no node affinity and the volume can be attached from any AZ. Unlike the `[BlockStorage]` `ignore-volume-az` option, this also suppresses the AZ assigned from the requested topology. |
 | StorageClass `parameters`  | `appendVolumeMetadata`   | Empty String    | Append user-defined metadata to the provisioned volume. If not empty, this field must be a string of a valid JSON object. The object must consist of key-value pairs of type string. Example: "{..., \"key\": \"value\"}". |
 | StorageClass `parameters`  | `mkfs-options`           | Empty String    | String. Whitespace-separated arguments passed to mkfs when formatting the volume. |
 | VolumeSnapshotClass `parameters` | `force-create`    | `false`         | Enable to support creating snapshot for a volume in in-use status |
