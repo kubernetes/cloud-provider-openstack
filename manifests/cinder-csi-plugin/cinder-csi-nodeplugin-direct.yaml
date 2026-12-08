@@ -22,7 +22,7 @@ spec:
     spec:
       tolerations:
         - operator: Exists
-      serviceAccount: csi-cinder-node-sa
+      serviceAccountName: csi-cinder-node-sa
       hostNetwork: true
       containers:
         - name: node-driver-registrar
