@@ -1013,7 +1013,7 @@ func (lbaas *LbaasV2) ensureOctaviaPool(ctx context.Context, lbID string, name s
 	curMembers := sets.New[string]()
 	poolMembers, err := openstackutil.GetMembersbyPool(ctx, lbaas.lb, pool.ID)
 	if err != nil {
-		klog.Errorf("failed to get members in the pool %s: %v", pool.ID, err)
+		return nil, fmt.Errorf("error getting members in the pool %s: %v", pool.ID, err)
 	}
 	for _, m := range poolMembers {
 		curMembers.Insert(fmt.Sprintf("%s-%s-%d-%d", m.Name, m.Address, m.ProtocolPort, m.MonitorPort))
