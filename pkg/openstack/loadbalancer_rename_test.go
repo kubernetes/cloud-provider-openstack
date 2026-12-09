@@ -20,13 +20,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"k8s.io/cloud-provider-openstack/pkg/util"
 
-	"github.com/gophercloud/gophercloud/v2"
 	"github.com/gophercloud/gophercloud/v2/openstack/loadbalancer/v2/loadbalancers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,17 +166,7 @@ func TestRenameLoadBalancerListenerWithRenamedPool(t *testing.T) {
 	mux.HandleFunc("/v2.0/lbaas/loadbalancers/"+lbID, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"loadbalancer": {"id": "lb-id", "name": "kube_service_new_namespace_name", "provisioning_status": "ACTIVE"}}`))
 	})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		mux.ServeHTTP(w, r)
-	}))
-	defer srv.Close()
-
-	client := &gophercloud.ServiceClient{
-		ProviderClient: &gophercloud.ProviderClient{HTTPClient: *srv.Client()},
-		Endpoint:       srv.URL + "/",
-		ResourceBase:   srv.URL + "/v2.0/",
-	}
+	client := newFakeOctavia(t, mux)
 	lb := &loadbalancers.LoadBalancer{ID: lbID, Name: "kube_service_old_namespace_name"}
 
 	_, err := renameLoadBalancer(context.TODO(), client, lb, "kube_service_new_namespace_name", "new")
