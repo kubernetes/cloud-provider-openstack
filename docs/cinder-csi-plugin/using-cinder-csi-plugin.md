@@ -266,6 +266,24 @@ secret:
       ...
 ```
 
+The node plugin does not need OpenStack credentials unless the os-brick sidecar (direct attach mode)
+is enabled: the node service only reads the `[BlockStorage]` and `[Metadata]` sections of the cloud
+config. To keep credentials off the nodes, mount a separate secret into the node plugin:
+
+```
+secret:
+  enabled: true
+  name: cinder-csi-cloud-config
+  nodePlugin:
+    name: cinder-csi-cloud-config-node
+    create: true
+    data:
+      cloud.conf: |-
+        [BlockStorage]
+        rescan-on-resize=true
+        [Metadata]
+        search-order=configDrive,metadataService
+```
 
 Using Helm v3, use the following command to install the chart:
 ```
