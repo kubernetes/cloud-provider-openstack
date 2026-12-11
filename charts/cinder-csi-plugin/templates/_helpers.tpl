@@ -142,3 +142,18 @@ Create unified annotations for cinder-csi components
 {{- toYaml .Values.csi.plugin.nodePlugin.podAnnotations }}
 {{- end }}
 {{- end -}}
+
+{{/*
+Name of the secret mounted into the node plugin.
+*/}}
+{{- define "cinder-csi.nodeplugin.secretName" -}}
+{{- $node := .Values.secret.nodePlugin | default dict -}}
+{{- if $node.name -}}
+{{- if .Values.csi.osbrickSidecar.enabled -}}
+{{- fail "secret.nodePlugin.name is not supported with csi.osbrickSidecar.enabled: the node service needs OpenStack credentials in direct attach mode" -}}
+{{- end -}}
+{{- $node.name -}}
+{{- else -}}
+{{- .Values.secret.name -}}
+{{- end -}}
+{{- end -}}
