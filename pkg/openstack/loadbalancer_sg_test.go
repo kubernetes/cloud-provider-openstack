@@ -30,7 +30,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func TestEnsureAndUpdateOctaviaSecurityGroupRuleAlreadyDeleted(t *testing.T) {
+type sgReconcileResult struct {
+	err            error
+	createdRuleCnt int
+	deletedRules   []string
+	updatedPorts   []string
+}
+
+// runSGReconcile runs ensureAndUpdateOctaviaSecurityGroup against a fake
+// Neutron where deleting "rule-gone" answers with goneStatus.
+func runSGReconcile(t *testing.T, goneStatus int) sgReconcileResult {
+	t.Helper()
 	var (
 		mu             sync.Mutex
 		deletedRules   []string
@@ -62,8 +72,7 @@ func TestEnsureAndUpdateOctaviaSecurityGroupRuleAlreadyDeleted(t *testing.T) {
 	mux.HandleFunc("DELETE /v2.0/security-group-rules/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if id == "rule-gone" {
-			// Deleted concurrently by someone else.
-			w.WriteHeader(http.StatusNotFound)
+			w.WriteHeader(goneStatus)
 			_, _ = w.Write([]byte(`{"NeutronError": {"type": "SecurityGroupRuleNotFound"}}`))
 			return
 		}
@@ -111,9 +120,27 @@ func TestEnsureAndUpdateOctaviaSecurityGroupRuleAlreadyDeleted(t *testing.T) {
 	svcConf := &serviceConfig{lbMemberSubnetID: "subnet-id"}
 
 	err := lbaas.ensureAndUpdateOctaviaSecurityGroup(context.TODO(), "kubernetes", service, nodes, svcConf)
-	require.NoError(t, err)
 
-	assert.Equal(t, 1, createdRuleCnt, "rule for the current node port must be created")
-	assert.Equal(t, []string{"rule-stale"}, deletedRules, "remaining stale rules must still be deleted")
-	assert.Equal(t, []string{"port-id"}, updatedPorts, "security group must still be added to the node ports")
+	mu.Lock()
+	defer mu.Unlock()
+	return sgReconcileResult{err: err, createdRuleCnt: createdRuleCnt, deletedRules: deletedRules, updatedPorts: updatedPorts}
+}
+
+func TestEnsureAndUpdateOctaviaSecurityGroupRuleAlreadyDeleted(t *testing.T) {
+	// "rule-gone" was deleted concurrently by someone else.
+	res := runSGReconcile(t, http.StatusNotFound)
+	require.NoError(t, res.err)
+
+	assert.Equal(t, 1, res.createdRuleCnt, "rule for the current node port must be created")
+	assert.Equal(t, []string{"rule-stale"}, res.deletedRules, "remaining stale rules must still be deleted")
+	assert.Equal(t, []string{"port-id"}, res.updatedPorts, "security group must still be added to the node ports")
+}
+
+func TestEnsureAndUpdateOctaviaSecurityGroupRuleDeleteError(t *testing.T) {
+	res := runSGReconcile(t, http.StatusInternalServerError)
+	require.Error(t, res.err)
+	assert.Contains(t, res.err.Error(), "failed to delete security group rule rule-gone")
+
+	assert.Empty(t, res.deletedRules, "no rule after the failing one must be deleted")
+	assert.Empty(t, res.updatedPorts, "node ports must not be updated when a rule delete fails")
 }
