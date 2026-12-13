@@ -371,6 +371,13 @@ func (os *OpenStack) EnsureListener(ctx context.Context, name string, lbID strin
 			updateOpts.AllowedCIDRs = &listenerAllowedCIDRs
 		}
 
+		// The certificates were renewed.
+		if len(secretRefs) > 0 && listener.Protocol == "TERMINATED_HTTPS" &&
+			(listener.DefaultTlsContainerRef != secretRefs[0] || !sets.New(listener.SniContainerRefs...).Equal(sets.New(secretRefs...))) {
+			updateOpts.DefaultTlsContainerRef = &secretRefs[0]
+			updateOpts.SniContainerRefs = &secretRefs
+		}
+
 		if timeoutClientData == nil && listener.TimeoutClientData != 0 || timeoutClientData != nil && *timeoutClientData != listener.TimeoutClientData ||
 			timeoutMemberData == nil && listener.TimeoutMemberData != 0 || timeoutMemberData != nil && *timeoutMemberData != listener.TimeoutMemberData ||
 			timeoutMemberConnect == nil && listener.TimeoutMemberConnect != 0 || timeoutMemberData != nil && *timeoutMemberConnect != listener.TimeoutMemberConnect ||

@@ -471,9 +471,10 @@ Ingress and enable the more secure HTTPS protocol.
     webserver-58fcfb75fb-dz5kn
     ```
 
-> NOTE: octavia-ingress-controller currently doesn't support to integrate with
-> `cert-manager` to create the non-existing secret dynamically. Could be improved
-> in the future.
+When the Kubernetes secret changes, for example because `cert-manager` renewed the
+certificate, octavia-ingress-controller stores the new certificate in Barbican,
+makes the listener use it and deletes the former one from Barbican. To notice the
+change, it needs the permission to `get`, `list` and `watch` secrets.
 
 ## Allow CIDRs
 
