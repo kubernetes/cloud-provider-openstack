@@ -30,7 +30,7 @@ import (
 // NonBlockingGRPCServer defines Non blocking GRPC server interfaces
 type NonBlockingGRPCServer interface {
 	// Start services at the endpoint
-	Start(endpoint string, ids csi.IdentityServer, cs csi.ControllerServer, ns csi.NodeServer)
+	Start(endpoint string, ids csi.IdentityServer, cs csi.ControllerServer, ns csi.NodeServer, sms csi.SnapshotMetadataServer)
 	// Waits for the service to stop
 	Wait()
 	// Stops the service gracefully
@@ -49,7 +49,7 @@ type nonBlockingGRPCServer struct {
 	server *grpc.Server
 }
 
-func (s *nonBlockingGRPCServer) Start(endpoint string, ids csi.IdentityServer, cs csi.ControllerServer, ns csi.NodeServer) {
+func (s *nonBlockingGRPCServer) Start(endpoint string, ids csi.IdentityServer, cs csi.ControllerServer, ns csi.NodeServer, sms csi.SnapshotMetadataServer) {
 	proto, addr, err := ParseEndpoint(endpoint)
 	if err != nil {
 		klog.Fatal(err.Error())
@@ -69,6 +69,7 @@ func (s *nonBlockingGRPCServer) Start(endpoint string, ids csi.IdentityServer, c
 
 	opts := []grpc.ServerOption{
 		grpc.UnaryInterceptor(logGRPC),
+		grpc.StreamInterceptor(logGRPCStream),
 	}
 	server := grpc.NewServer(opts...)
 	s.server = server
@@ -81,6 +82,9 @@ func (s *nonBlockingGRPCServer) Start(endpoint string, ids csi.IdentityServer, c
 	}
 	if ns != nil {
 		csi.RegisterNodeServer(server, ns)
+	}
+	if sms != nil {
+		csi.RegisterSnapshotMetadataServer(server, sms)
 	}
 
 	klog.Infof("Listening for connections on address: %#v", listener.Addr())
