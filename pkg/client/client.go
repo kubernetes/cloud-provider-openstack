@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/gophercloud/gophercloud/v2"
 	"github.com/gophercloud/gophercloud/v2/openstack"
@@ -242,6 +243,10 @@ func NewOpenStackClient(cfg *AuthOpts, userAgent string, extraUserAgent ...strin
 	if err != nil {
 		return nil, err
 	}
+
+	// Refresh the token before it expires so requests do not hit a 401 at
+	// the token lifetime boundary.
+	provider.ReauthBeforeTokenExpiration = 30 * time.Minute
 
 	ua := gophercloud.UserAgent{}
 	ua.Prepend(fmt.Sprintf("%s/%s", userAgent, version.Version))
