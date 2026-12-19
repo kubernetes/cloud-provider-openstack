@@ -139,13 +139,14 @@ func SanitizeLabel(input string) string {
 	reg := regexp.MustCompile(`[^-a-zA-Z0-9_.]+`)
 	sanitized := reg.ReplaceAllString(input, "-")
 
-	// Ensure the label starts and ends with an alphanumeric character
-	sanitized = strings.Trim(sanitized, "-_.")
-
 	// Ensure the label is not longer than 63 characters
 	if len(sanitized) > 63 {
 		sanitized = sanitized[:63]
 	}
+
+	// Ensure the label starts and ends with an alphanumeric character.
+	// This must happen after truncation, which can leave a trailing separator.
+	sanitized = strings.Trim(sanitized, "-_.")
 
 	return sanitized
 }

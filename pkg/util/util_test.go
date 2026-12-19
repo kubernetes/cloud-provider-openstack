@@ -1,9 +1,11 @@
 package util
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 func TestStringToMap(t *testing.T) {
@@ -124,6 +126,53 @@ func TestMerge(t *testing.T) {
 			out, changed := Merge(test.dest, test.src)
 			assert.Equal(t, test.wantChanged, changed)
 			assert.Equal(t, test.out, out)
+		})
+	}
+}
+
+func TestSanitizeLabel(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		out  string
+	}{
+		{
+			name: "valid label is unchanged",
+			in:   "nova",
+			out:  "nova",
+		},
+		{
+			name: "invalid characters are replaced",
+			in:   "zone 1/a",
+			out:  "zone-1-a",
+		},
+		{
+			name: "leading and trailing separators are trimmed",
+			in:   "-_.zone.-_",
+			out:  "zone",
+		},
+		{
+			name: "long label is truncated to 63 characters",
+			in:   strings.Repeat("a", 70),
+			out:  strings.Repeat("a", 63),
+		},
+		{
+			name: "truncation does not leave a trailing separator",
+			in:   strings.Repeat("a", 62) + "-b",
+			out:  strings.Repeat("a", 62),
+		},
+		{
+			name: "truncation does not leave trailing separators",
+			in:   strings.Repeat("a", 60) + "_._-bcd",
+			out:  strings.Repeat("a", 60),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			out := SanitizeLabel(test.in)
+			assert.Equal(t, test.out, out)
+			assert.Empty(t, validation.IsValidLabelValue(out))
 		})
 	}
 }
