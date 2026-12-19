@@ -79,6 +79,7 @@ const (
 	ServiceAnnotationLoadBalancerTimeoutTCPInspect    = "loadbalancer.openstack.org/timeout-tcp-inspect"
 	ServiceAnnotationLoadBalancerXForwardedFor        = "loadbalancer.openstack.org/x-forwarded-for"
 	ServiceAnnotationLoadBalancerFlavorID             = "loadbalancer.openstack.org/flavor-id"
+	ServiceAnnotationLoadBalancerFlavorName           = "loadbalancer.openstack.org/flavor-name"
 	ServiceAnnotationLoadBalancerAvailabilityZone     = "loadbalancer.openstack.org/availability-zone"
 	// ServiceAnnotationLoadBalancerEnableHealthMonitor defines whether to create health monitor for the load balancer
 	// pool, if not specified, use 'create-monitor' config. The health monitor can be created or deleted dynamically.
@@ -1603,6 +1604,26 @@ func (lbaas *LbaasV2) checkService(ctx context.Context, service *corev1.Service,
 	return lbaas.makeSvcConf(ctx, serviceName, service, svcConf)
 }
 
+// getFlavorID returns the Octavia flavor ID to create the loadbalancer of the
+// Service with. The order is: the flavor-id annotation, the flavor-name
+// annotation and finally the flavor-id from the cloud config.
+func (lbaas *LbaasV2) getFlavorID(ctx context.Context, service *corev1.Service) (string, error) {
+	// The flavor-id annotation can be empty to not use the cloud config.
+	if flavorID, ok := service.Annotations[ServiceAnnotationLoadBalancerFlavorID]; ok {
+		return flavorID, nil
+	}
+
+	if flavorName := getStringFromServiceAnnotation(service, ServiceAnnotationLoadBalancerFlavorName, ""); flavorName != "" {
+		flavorID, err := openstackutil.GetFlavorIDByName(ctx, lbaas.lb, flavorName)
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve loadbalancer flavor name %q: %w", flavorName, err)
+		}
+		return flavorID, nil
+	}
+
+	return lbaas.opts.FlavorID, nil
+}
+
 func (lbaas *LbaasV2) makeSvcConf(ctx context.Context, serviceName string, service *corev1.Service, svcConf *serviceConfig) error {
 	svcConf.connLimit = getIntFromServiceAnnotation(service, ServiceAnnotationLoadBalancerConnLimit, -1)
 	svcConf.lbID = getStringFromServiceAnnotation(service, ServiceAnnotationLoadBalancerID, "")
@@ -1655,7 +1676,11 @@ func (lbaas *LbaasV2) makeSvcConf(ctx context.Context, serviceName string, servi
 	}
 
 	if openstackutil.IsOctaviaFeatureSupported(ctx, lbaas.lb, openstackutil.OctaviaFeatureFlavors, lbaas.opts.LBProvider) {
-		svcConf.flavorID = getStringFromServiceAnnotation(service, ServiceAnnotationLoadBalancerFlavorID, lbaas.opts.FlavorID)
+		flavorID, err := lbaas.getFlavorID(ctx, service)
+		if err != nil {
+			return fmt.Errorf("failed to get loadbalancer flavor for service %s: %v", serviceName, err)
+		}
+		svcConf.flavorID = flavorID
 	}
 
 	availabilityZone := getStringFromServiceAnnotation(service, ServiceAnnotationLoadBalancerAvailabilityZone, lbaas.opts.AvailabilityZone)
