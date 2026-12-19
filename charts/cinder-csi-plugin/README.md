@@ -7,6 +7,7 @@ Deploys a Cinder csi provisioner to your cluster, with the appropriate storageCl
 - Tag the retain or delete class as default class using `storageClass.delete.isDefault` in your value yaml
 - Set `storageClass.<reclaim-policy>.allowVolumeExpansion` to `true` or `false`
 - Set `storageClass.<reclaim-policy>.parameters` to add parameters (e.g. `availability` or `type`) to the storageclass
+- Set `secret.nodePlugin.name` to mount a separate, credential-free cloud config into the node plugin (see `values.yaml`)
 
 First add the repo:
 

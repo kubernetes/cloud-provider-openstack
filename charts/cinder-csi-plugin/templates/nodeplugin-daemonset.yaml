@@ -197,7 +197,7 @@ spec:
         {{- if .Values.secret.enabled }}
         - name: cloud-config
           secret:
-            secretName: {{ .Values.secret.name }}
+            secretName: {{ include "cinder-csi.nodeplugin.secretName" . }}
         {{- else if .Values.secret.hostMount }}
         - name: cloud-config
           hostPath:
