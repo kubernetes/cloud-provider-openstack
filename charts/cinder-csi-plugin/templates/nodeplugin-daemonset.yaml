@@ -1,45 +1,81 @@
+{{- $defaults := .Values.csi.plugin.nodePlugin -}}
+{{- $plugins := .Values.csi.plugin.nodePlugins -}}
+{{- $singlePlugin := not $plugins -}}
+{{- if and $plugins (not (kindIs "slice" $plugins)) }}
+{{- fail "csi.plugin.nodePlugins must be a list" }}
+{{- end }}
+{{- if not $plugins }}
+{{- $plugins = list (dict) }}
+{{- end }}
+{{- $pluginNames := dict }}
+{{- range $index, $plugin := $plugins }}
+{{- $np := mustMergeOverwrite (deepCopy $defaults) $plugin }}
+{{- $pluginName := "" }}
+{{- if not $singlePlugin }}
+{{- $pluginName = required (printf "csi.plugin.nodePlugins[%d].name is required" $index) $plugin.name | toString }}
+{{- if or (gt (len $pluginName) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $pluginName)) }}
+{{- fail (printf "csi.plugin.nodePlugins[%d].name must be a unique DNS label (lowercase alphanumeric characters or '-', starting and ending with an alphanumeric character, max 63 characters): %q" $index $pluginName) }}
+{{- end }}
+{{- if hasKey $pluginNames $pluginName }}
+{{- fail (printf "csi.plugin.nodePlugins[%d].name %q is duplicated" $index $pluginName) }}
+{{- end }}
+{{- $_ := set $pluginNames $pluginName true }}
+{{- end }}
+{{- $suffix := "" }}
+{{- if not $singlePlugin }}
+{{- $suffix = printf "-%s" $pluginName }}
+{{- end }}
+{{- if gt $index 0 }}
+---
+{{- end }}
 kind: DaemonSet
 apiVersion: apps/v1
 metadata:
-  name: {{ include "cinder-csi.name" . }}-nodeplugin
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "cinder-csi.name" $ }}-nodeplugin{{ $suffix }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "cinder-csi.nodeplugin.labels" . | nindent 4 }}
+    {{- include "cinder-csi.nodeplugin.labels" $ | nindent 4 }}
   annotations:
-    {{- with .Values.commonAnnotations }}
+    {{- with $.Values.commonAnnotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
   selector:
     matchLabels:
-      {{- include "cinder-csi.nodeplugin.matchLabels" . | nindent 6 }}
+      {{- include "cinder-csi.nodeplugin.matchLabels" $ | nindent 6 }}
+      {{- if not $singlePlugin }}
+      nodeplugin-name: {{ $pluginName | quote }}
+      {{- end }}
   template:
     metadata:
       labels:
-        {{- include "cinder-csi.nodeplugin.podLabels" . | nindent 8 }}
+        {{- include "cinder-csi.nodeplugin.podLabels" (dict "root" $ "podLabels" $np.podLabels) | nindent 8 }}
+        {{- if not $singlePlugin }}
+        nodeplugin-name: {{ $pluginName | quote }}
+        {{- end }}
       annotations:
-        {{- include "cinder-csi.nodeplugin.podAnnotations" . | nindent 8 }}
+        {{- include "cinder-csi.nodeplugin.podAnnotations" (dict "root" $ "podAnnotations" $np.podAnnotations) | nindent 8 }}
     spec:
       serviceAccount: csi-cinder-node-sa
       # Host network access is usually necessary if using metadata service,
       # since not all CNIs support link-local addresses, or if the OpenStack
       # control plane is on a management network that is not advertised to pods
       hostNetwork: true
-      dnsPolicy: {{ .Values.csi.plugin.nodePlugin.dnsPolicy }}
+      dnsPolicy: {{ $np.dnsPolicy }}
       securityContext:
-        {{- toYaml .Values.csi.plugin.nodePlugin.podSecurityContext | nindent 8 }}
+        {{- toYaml $np.podSecurityContext | nindent 8 }}
       containers:
         - name: node-driver-registrar
           securityContext:
-            {{- toYaml .Values.csi.plugin.nodePlugin.securityContext | nindent 12 }}
-          image: "{{ .Values.csi.nodeDriverRegistrar.image.repository }}:{{ .Values.csi.nodeDriverRegistrar.image.tag }}"
-          imagePullPolicy: {{ .Values.csi.nodeDriverRegistrar.image.pullPolicy }}
+            {{- toYaml $np.securityContext | nindent 12 }}
+          image: "{{ $.Values.csi.nodeDriverRegistrar.image.repository }}:{{ $.Values.csi.nodeDriverRegistrar.image.tag }}"
+          imagePullPolicy: {{ $.Values.csi.nodeDriverRegistrar.image.pullPolicy }}
           args:
-            - "-v={{ .Values.logVerbosityLevel }}"
+            - "-v={{ $.Values.logVerbosityLevel }}"
             - "--csi-address=$(ADDRESS)"
             - "--kubelet-registration-path=$(DRIVER_REG_SOCK_PATH)"
-            {{- if .Values.csi.nodeDriverRegistrar.extraArgs }}
-            {{- with .Values.csi.nodeDriverRegistrar.extraArgs }}
+            {{- if $.Values.csi.nodeDriverRegistrar.extraArgs }}
+            {{- with $.Values.csi.nodeDriverRegistrar.extraArgs }}
             {{- tpl . $ | trim | nindent 12 }}
             {{- end }}
             {{- end }}
@@ -47,47 +83,47 @@ spec:
             - name: ADDRESS
               value: /csi/csi.sock
             - name: DRIVER_REG_SOCK_PATH
-              value: {{ .Values.csi.plugin.nodePlugin.kubeletDir }}/plugins/cinder.csi.openstack.org/csi.sock
+              value: {{ $np.kubeletDir }}/plugins/cinder.csi.openstack.org{{ $suffix }}/csi.sock
             - name: KUBE_NODE_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
-            {{- if .Values.csi.nodeDriverRegistrar.extraEnv }}
-              {{- toYaml .Values.csi.nodeDriverRegistrar.extraEnv | nindent 12 }}
+            {{- if $.Values.csi.nodeDriverRegistrar.extraEnv }}
+              {{- toYaml $.Values.csi.nodeDriverRegistrar.extraEnv | nindent 12 }}
             {{- end }}
           volumeMounts:
             - name: socket-dir
               mountPath: /csi
             - name: registration-dir
               mountPath: /registration
-          resources: {{ toYaml .Values.csi.nodeDriverRegistrar.resources | nindent 12 }}
+          resources: {{ toYaml $.Values.csi.nodeDriverRegistrar.resources | nindent 12 }}
         - name: liveness-probe
           securityContext:
-            {{- toYaml .Values.csi.plugin.nodePlugin.securityContext | nindent 12 }}
-          image: "{{ .Values.csi.livenessprobe.image.repository }}:{{ .Values.csi.livenessprobe.image.tag }}"
-          imagePullPolicy: {{ .Values.csi.livenessprobe.image.pullPolicy }}
+            {{- toYaml $np.securityContext | nindent 12 }}
+          image: "{{ $.Values.csi.livenessprobe.image.repository }}:{{ $.Values.csi.livenessprobe.image.tag }}"
+          imagePullPolicy: {{ $.Values.csi.livenessprobe.image.pullPolicy }}
           args:
-            - "-v={{ .Values.logVerbosityLevel }}"
+            - "-v={{ $.Values.logVerbosityLevel }}"
             - --csi-address=/csi/csi.sock
-            {{- if .Values.csi.livenessprobe.extraArgs }}
-            {{- with .Values.csi.livenessprobe.extraArgs }}
+            {{- if $.Values.csi.livenessprobe.extraArgs }}
+            {{- with $.Values.csi.livenessprobe.extraArgs }}
             {{- tpl . $ | trim | nindent 12 }}
             {{- end }}
             {{- end }}
           env:
-            {{- if .Values.csi.livenessprobe.extraEnv }}
-              {{- toYaml .Values.csi.livenessprobe.extraEnv | nindent 12 }}
+            {{- if $.Values.csi.livenessprobe.extraEnv }}
+              {{- toYaml $.Values.csi.livenessprobe.extraEnv | nindent 12 }}
             {{- end }}
           volumeMounts:
             - name: socket-dir
               mountPath: /csi
-          resources: {{ toYaml .Values.csi.livenessprobe.resources | nindent 12 }}
-      {{- if .Values.csi.osbrickSidecar.enabled }}
+          resources: {{ toYaml $.Values.csi.livenessprobe.resources | nindent 12 }}
+      {{- if $.Values.csi.osbrickSidecar.enabled }}
         - name: osbrick-sidecar
           securityContext:
             privileged: true
-          image: "{{ .Values.csi.osbrickSidecar.image.repository }}:{{ .Values.csi.osbrickSidecar.image.tag | default .Chart.AppVersion }}"
-          imagePullPolicy: {{ .Values.csi.osbrickSidecar.image.pullPolicy }}
+          image: "{{ $.Values.csi.osbrickSidecar.image.repository }}:{{ $.Values.csi.osbrickSidecar.image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.csi.osbrickSidecar.image.pullPolicy }}
           volumeMounts:
             - name: osbrick-socket
               mountPath: /var/run/osbrick
@@ -107,31 +143,31 @@ spec:
             - name: host-lib-modules
               mountPath: /lib/modules
               readOnly: true
-          resources: {{ toYaml .Values.csi.osbrickSidecar.resources | nindent 12 }}
+          resources: {{ toYaml $.Values.csi.osbrickSidecar.resources | nindent 12 }}
       {{- end }}
         - name: cinder-csi-plugin
           securityContext:
             privileged: true
             allowPrivilegeEscalation: true
-          image: "{{ .Values.csi.plugin.image.repository }}:{{ .Values.csi.plugin.image.tag | default .Chart.AppVersion }}"
-          imagePullPolicy: {{ .Values.csi.plugin.image.pullPolicy }}
+          image: "{{ $.Values.csi.plugin.image.repository }}:{{ $.Values.csi.plugin.image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.csi.plugin.image.pullPolicy }}
           args:
             - /bin/cinder-csi-plugin
-            - "-v={{ .Values.logVerbosityLevel }}"
+            - "-v={{ $.Values.logVerbosityLevel }}"
             - "--endpoint=$(CSI_ENDPOINT)"
             - "--provide-controller-service=false"
             - "--cloud-config=$(CLOUD_CONFIG)"
-            - "--with-topology={{ .Values.csi.provisioner.topology }}"
-            {{- if .Values.csi.osbrickSidecar.enabled }}
+            - "--with-topology={{ $.Values.csi.provisioner.topology }}"
+            {{- if $.Values.csi.osbrickSidecar.enabled }}
             - "--attach-mode=direct"
             {{- end }}
-            {{- if .Values.csi.plugin.extraArgs }}
-            {{- with .Values.csi.plugin.extraArgs }}
+            {{- if $.Values.csi.plugin.extraArgs }}
+            {{- with $.Values.csi.plugin.extraArgs }}
             {{- tpl . $ | trim | nindent 12 }}
             {{- end }}
             {{- end }}
-            {{- if .Values.csi.plugin.nodePlugin.extraArgs }}
-            {{- with .Values.csi.plugin.nodePlugin.extraArgs }}
+            {{- if $np.extraArgs }}
+            {{- with $np.extraArgs }}
             {{- tpl . $ | trim | nindent 12 }}
             {{- end }}
             {{- end }}
@@ -139,9 +175,9 @@ spec:
             - name: CSI_ENDPOINT
               value: unix://csi/csi.sock
             - name: CLOUD_CONFIG
-              value: /etc/config/{{ .Values.secret.filename }}
-            {{- if .Values.csi.plugin.extraEnv }}
-              {{- toYaml .Values.csi.plugin.extraEnv | nindent 12 }}
+              value: /etc/config/{{ $.Values.secret.filename }}
+            {{- if $.Values.csi.plugin.extraEnv }}
+              {{- toYaml $.Values.csi.plugin.extraEnv | nindent 12 }}
             {{- end }}
           ports:
             - containerPort: 9808
@@ -149,42 +185,42 @@ spec:
               protocol: TCP
           # The probe
           livenessProbe:
-            failureThreshold: {{ .Values.csi.livenessprobe.failureThreshold }}
+            failureThreshold: {{ $.Values.csi.livenessprobe.failureThreshold }}
             httpGet:
               path: /healthz
               port: healthz
-            initialDelaySeconds: {{ .Values.csi.livenessprobe.initialDelaySeconds }}
-            timeoutSeconds: {{ .Values.csi.livenessprobe.timeoutSeconds }}
-            periodSeconds: {{ .Values.csi.livenessprobe.periodSeconds }}
+            initialDelaySeconds: {{ $.Values.csi.livenessprobe.initialDelaySeconds }}
+            timeoutSeconds: {{ $.Values.csi.livenessprobe.timeoutSeconds }}
+            periodSeconds: {{ $.Values.csi.livenessprobe.periodSeconds }}
           volumeMounts:
             - name: socket-dir
               mountPath: /csi
             - name: kubelet-dir
-              mountPath: {{ .Values.csi.plugin.nodePlugin.kubeletDir }}
+              mountPath: {{ $np.kubeletDir }}
               mountPropagation: "Bidirectional"
             - name: pods-probe-dir
               mountPath: /dev
               mountPropagation: "HostToContainer"
-          {{- with .Values.csi.plugin.volumeMounts }}
+          {{- with $.Values.csi.plugin.volumeMounts }}
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if .Values.csi.osbrickSidecar.enabled }}
+          {{- if $.Values.csi.osbrickSidecar.enabled }}
             - name: osbrick-socket
               mountPath: /var/run/osbrick
           {{- end }}
-          resources: {{ toYaml .Values.csi.plugin.resources | nindent 12 }}
+          resources: {{ toYaml $.Values.csi.plugin.resources | nindent 12 }}
       volumes:
         - name: socket-dir
           hostPath:
-            path: {{ .Values.csi.plugin.nodePlugin.kubeletDir }}/plugins/cinder.csi.openstack.org
+            path: {{ $np.kubeletDir }}/plugins/cinder.csi.openstack.org{{ $suffix }}
             type: DirectoryOrCreate
         - name: registration-dir
           hostPath:
-            path: {{ .Values.csi.plugin.nodePlugin.kubeletDir }}/plugins_registry/
+            path: {{ $np.kubeletDir }}/plugins_registry/
             type: Directory
         - name: kubelet-dir
           hostPath:
-            path: {{ .Values.csi.plugin.nodePlugin.kubeletDir }}
+            path: {{ $np.kubeletDir }}
             type: Directory
         # - name: pods-cloud-data
         #   hostPath:
@@ -194,19 +230,19 @@ spec:
           hostPath:
             path: /dev
             type: Directory
-        {{- if .Values.secret.enabled }}
+        {{- if $.Values.secret.enabled }}
         - name: cloud-config
           secret:
-            secretName: {{ .Values.secret.name }}
-        {{- else if .Values.secret.hostMount }}
+            secretName: {{ $.Values.secret.name }}
+        {{- else if $.Values.secret.hostMount }}
         - name: cloud-config
           hostPath:
             path: /etc/config
         {{- end }}
-        {{- with .Values.csi.plugin.volumes }}
+        {{- with $.Values.csi.plugin.volumes }}
           {{- toYaml . | nindent 8 }}
         {{- end }}
-        {{- if .Values.csi.osbrickSidecar.enabled }}
+        {{- if $.Values.csi.osbrickSidecar.enabled }}
         - name: osbrick-socket
           emptyDir: {}
         - name: host-dev
@@ -227,24 +263,25 @@ spec:
             type: DirectoryOrCreate
         - name: ceph-config
           secret:
-            secretName: {{ (.Values.csi.osbrickSidecar.cephSecret).name | default "ceph-config" }}
+            secretName: {{ ($.Values.csi.osbrickSidecar.cephSecret).name | default "ceph-config" }}
             optional: true
         - name: host-lib-modules
           hostPath:
             path: /lib/modules
             type: Directory
         {{- end }}
-      affinity: {{ toYaml .Values.csi.plugin.nodePlugin.affinity | nindent 8 }}
-      nodeSelector: {{ toYaml .Values.csi.plugin.nodePlugin.nodeSelector | nindent 8 }}
-      tolerations: {{ toYaml .Values.csi.plugin.nodePlugin.tolerations | nindent 8 }}
-      {{- with .Values.csi.plugin.nodePlugin.hostAliases }}
+      affinity: {{ toYaml $np.affinity | nindent 8 }}
+      nodeSelector: {{ toYaml $np.nodeSelector | nindent 8 }}
+      tolerations: {{ toYaml $np.tolerations | nindent 8 }}
+      {{- with $np.hostAliases }}
       hostAliases:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-    {{- if .Values.csi.plugin.nodePlugin.priorityClassName }}
-      priorityClassName: {{ .Values.csi.plugin.nodePlugin.priorityClassName }}
+    {{- if $np.priorityClassName }}
+      priorityClassName: {{ $np.priorityClassName }}
     {{- end }}
-    {{- with .Values.imagePullSecrets }}
+    {{- with $.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
     {{- end }}
+{{- end -}}

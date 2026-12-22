@@ -1,0 +1,132 @@
+suite: Cinder CSI node plugins
+templates:
+  - templates/nodeplugin-daemonset.yaml
+
+release:
+  name: test-release
+  namespace: test-namespace
+
+tests:
+  - it: renders the legacy single node DaemonSet by default
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: openstack-cinder-csi-nodeplugin
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.containers[0].env[1].value
+          value: /var/lib/kubelet/plugins/cinder.csi.openstack.org/csi.sock
+        documentIndex: 0
+      - notExists:
+          path: spec.selector.matchLabels.nodeplugin-name
+        documentIndex: 0
+
+  - it: renders one isolated node DaemonSet for each configured cloud
+    set:
+      csi.plugin.nodePlugins:
+        - name: region-one
+          nodeSelector:
+            cloud: region-one
+          extraArgs: |-
+            - --cloud-name=region-one
+            - --additional-topology
+            - topology.kubernetes.io/region=region-one
+        - name: region-two
+          nodeSelector:
+            cloud: region-two
+          extraArgs: |-
+            - --cloud-name=region-two
+            - --additional-topology
+            - topology.kubernetes.io/region=region-two
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.name
+          value: openstack-cinder-csi-nodeplugin-region-one
+        documentIndex: 0
+      - equal:
+          path: spec.selector.matchLabels.nodeplugin-name
+          value: region-one
+        documentIndex: 0
+      - equal:
+          path: spec.template.metadata.labels.nodeplugin-name
+          value: region-one
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.nodeSelector.cloud
+          value: region-one
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.tolerations[0].operator
+          value: Exists
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.containers[0].env[1].value
+          value: /var/lib/kubelet/plugins/cinder.csi.openstack.org-region-one/csi.sock
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.containers[2].args
+          content: --cloud-name=region-one
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: openstack-cinder-csi-nodeplugin-region-two
+        documentIndex: 1
+      - equal:
+          path: spec.selector.matchLabels.nodeplugin-name
+          value: region-two
+        documentIndex: 1
+      - equal:
+          path: spec.template.metadata.labels.nodeplugin-name
+          value: region-two
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.nodeSelector.cloud
+          value: region-two
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.containers[0].env[1].value
+          value: /var/lib/kubelet/plugins/cinder.csi.openstack.org-region-two/csi.sock
+        documentIndex: 1
+      - contains:
+          path: spec.template.spec.containers[2].args
+          content: --cloud-name=region-two
+        documentIndex: 1
+
+  - it: rejects entries without a name
+    set:
+      csi.plugin.nodePlugins:
+        - nodeSelector:
+            cloud: region-one
+    asserts:
+      - failedTemplate:
+          errorPattern: name is required
+
+  - it: accepts numeric DNS-label names
+    set:
+      csi.plugin.nodePlugins:
+        - name: 123
+    asserts:
+      - equal:
+          path: metadata.name
+          value: openstack-cinder-csi-nodeplugin-123
+
+  - it: rejects names that are not DNS labels
+    set:
+      csi.plugin.nodePlugins:
+        - name: RegionOne
+    asserts:
+      - failedTemplate:
+          errorPattern: must be a unique DNS label
+
+  - it: rejects duplicate names
+    set:
+      csi.plugin.nodePlugins:
+        - name: region-one
+        - name: region-one
+    asserts:
+      - failedTemplate:
+          errorPattern: is duplicated
