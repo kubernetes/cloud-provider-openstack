@@ -8,7 +8,7 @@ Minor versions can be released intermittently for critical bug fixes.
 
 Note that while we use the terms *major* and *minor* here and below, these
 actually correspond to SemVer *minor* and *patch* versions. This is discussed
-in detail in [the Kubernetes documentation](https://github.com/kubernetes/sig-release/blob/master/release-engineering/versioning.md#kubernetes-release-versioning).
+in detail in [the Kubernetes documentation](https://github.com/kubernetes/sig-release/blob/63bdcf7fa59169abf67e9998ec8ee138ca72334e/release-engineering/reference/versioning.md).
 
 ### Major releases (`X.Y.0`)
 
@@ -22,6 +22,13 @@ separate PRs:
     may require additional changes to the manifests or charts.
 
     Example: https://github.com/kubernetes/cloud-provider-openstack/pull/3008
+
+    If you have `skopeo` installed, you can run the following command
+    to discover the latest image for a certain chart:
+
+    ```bash
+    for image in $(cat charts/<chart>/values.yaml | yq '.. | select(has("repository")).repository'); do echo $image; skopeo list-tags docker://$image | jq '.Tags.[]' | sort -V | tail -1; done
+    ```
 
 2. (Optional) Bump any major, non-kubernetes dependencies
 
@@ -40,12 +47,16 @@ separate PRs:
     the other dependencies from `k8s.io` to the same version. However, you must
     manually bump the dependencies in the `replace` directive, once again using
     the same version as `k8s.io/kubernetes`. Once done, you can confirm that
-    they are valid and that are none are missing by running `go list -m all`.
+    they are valid and that none are missing by running `go list -m all`.
     You may also wish to ensure that none are unnecessary by temporarily
     deleting the `replace` directive and comparing the list of packages in the
     output with the list of packages in the replace directive.
 
     Example: https://github.com/kubernetes/cloud-provider-openstack/pull/3010
+
+    If the Go version has changed, bump `GOLANG_IMAGE` in `Dockerfile`
+    and check whether `DISTROLESS_IMAGE` has also changed. The latter
+    should use the same base image as kube-controller-manager.
 
 4. Bump remaining dependencies.
 
