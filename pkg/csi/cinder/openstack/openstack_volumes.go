@@ -57,6 +57,7 @@ const (
 
 	VolumeType                 = "type"
 	VolumeAvailabilityZone     = "availability"
+	VolumeCrossAZ              = "cross-az"
 	VolumeAppendVolumeMetadata = "appendVolumeMetadata"
 )
 
