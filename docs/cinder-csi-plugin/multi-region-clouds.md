@@ -321,27 +321,63 @@ spec:
 
 ### When Using the cinder-csi-plugin Helm Chart
 
-When running the `cinder-csi-plugin` in a multi-region setup, you need to specify different `extraArgs` for the `cinder-csi-plugin` containers in both the Deployment and the DaemonSet.
+For a single cloud, the chart renders one node DaemonSet using
+`csi.plugin.nodePlugin`, as before. In a multi-region setup, use
+`csi.plugin.nodePlugins` to render one node DaemonSet per cloud. Each entry is
+deep-merged over `csi.plugin.nodePlugin`, so common node-plugin settings can
+remain in the defaults.
 
-When using the Helm chart, set the different `extraArgs` using `plugin.nodePlugin.extraArgs` and `plugin.controllerPlugin.extraArgs`.
-
-If you set the `extraArgs` in `plugin.extraArgs`, the same arguments will be applied to both the Deployment and the DaemonSet `cinder-csi-plugin` containers.
-
-You will still need to manually create additional DaemonSets for your extra regions.
+Give every entry a unique DNS-label `name`. Configure the entries' scheduling
+rules so each node matches at most one cloud; the chart does not determine
+whether selectors or affinity rules overlap. Set each entry's `extraArgs` to
+the matching cloud name and topology, and set the controller plugin's
+`extraArgs` to include every managed cloud:
 
 ```yaml
-nodePlugin:
-  extraArgs: |-
-    - --cloud-name=region-one
-    - --additional-topology
-    - topology.kubernetes.io/region=region-one
-controllerPlugin:
-  extraArgs: |-
-    - --cloud-name=region-one
-    - --cloud-name=region-two
+csi:
+  plugin:
+    nodePlugins:
+      - name: region-one
+        nodeSelector:
+          topology.kubernetes.io/region: region-one
+        extraArgs: |-
+          - --cloud-name=region-one
+          - --additional-topology
+          - topology.kubernetes.io/region=region-one
+      - name: region-two
+        nodeSelector:
+          topology.kubernetes.io/region: region-two
+        extraArgs: |-
+          - --cloud-name=region-two
+          - --additional-topology
+          - topology.kubernetes.io/region=region-two
+    controllerPlugin:
+      extraArgs: |-
+        - --cloud-name=region-one
+        - --cloud-name=region-two
 ```
 
-In addition, if you use the `resizer` and the `snapshotter`, you will need them to be able to read the secrets you defined in the storage class' annotations in order to determine which cloud to address. You will need to add some `extraRbac` in YAML format, like this:
+All node-plugin DaemonSets register the same driver name with the kubelet, so
+they share the registration socket
+`<kubeletDir>/plugins_registry/cinder.csi.openstack.org-reg.sock`. When a node
+moves from one DaemonSet to another (for example, when switching from
+`nodePlugin` to `nodePlugins`, renaming an entry, or changing selectors), the
+old pod removes that socket on termination and can leave the driver
+unregistered on the node. After such a change, once the old pods are gone,
+restart the node plugins so they register again:
+
+```bash
+kubectl -n <namespace> rollout restart daemonset \
+  -l app=<chart-name>,release=<release-name>,component=nodeplugin
+```
+
+The cloud-config must contain the matching `[Global "region-one"]` and
+`[Global "region-two"]` sections, and the StorageClasses must identify the
+appropriate cloud secrets and allowed topologies as described above.
+
+If you use the `resizer` and `snapshotter`, they also need permission to read
+the secrets referenced by the StorageClasses to determine which cloud to
+address. Add `extraRbac` as needed:
 
 ```yaml
 snapshotter:

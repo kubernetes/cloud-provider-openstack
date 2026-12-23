@@ -99,10 +99,13 @@ component: nodeplugin
 {{ include "cinder-csi.common.metaLabels" . }}
 {{- end -}}
 
+{{/*
+Takes a dict with "root" (top-level context) and "podLabels" (merged nodePlugin entry podLabels) keys.
+*/}}
 {{- define "cinder-csi.nodeplugin.podLabels" -}}
-{{ include "cinder-csi.nodeplugin.labels" . }}
-{{ if .Values.csi.plugin.nodePlugin.podLabels }}
-{{- toYaml .Values.csi.plugin.nodePlugin.podLabels }}
+{{ include "cinder-csi.nodeplugin.labels" .root }}
+{{ if .podLabels }}
+{{- toYaml .podLabels }}
 {{- end }}
 {{- end -}}
 
@@ -136,9 +139,12 @@ Create unified annotations for cinder-csi components
 {{- end }}
 {{- end -}}
 
+{{/*
+Takes a dict with "root" (top-level context) and "podAnnotations" (merged nodePlugin entry podAnnotations) keys.
+*/}}
 {{- define "cinder-csi.nodeplugin.podAnnotations" -}}
-{{ include "cinder-csi.annotations" . }}
-{{ if .Values.csi.plugin.nodePlugin.podAnnotations }}
-{{- toYaml .Values.csi.plugin.nodePlugin.podAnnotations }}
+{{ include "cinder-csi.annotations" .root }}
+{{ if .podAnnotations }}
+{{- toYaml .podAnnotations }}
 {{- end }}
 {{- end -}}

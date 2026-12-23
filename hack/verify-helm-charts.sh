@@ -43,3 +43,6 @@ echo "=== Running helm unit tests ==="
 helm unittest --strict --with-subchart=false \
   --file '../../tests/helm/openstack-cloud-controller-manager/*_test.yaml' \
   charts/openstack-cloud-controller-manager
+helm unittest --strict --with-subchart=false \
+  --file '../../tests/helm/cinder-csi-plugin/*_test.yaml' \
+  charts/cinder-csi-plugin

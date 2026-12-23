@@ -131,6 +131,20 @@ csi:
       #   - ip: "10.0.0.1"
       #     hostnames:
       #     - "keystone.hostname.com"
+    # nodePlugins optionally deploys one nodePlugin DaemonSet per entry, such as one per OpenStack cloud.
+    # Each entry is deep-merged over nodePlugin above and requires a unique DNS-label "name".
+    # Set nodeSelector/affinity so each node matches at most one entry; the chart cannot detect overlapping selectors.
+    # Set extraArgs, including --cloud-name, to select the matching [Global "<name>"] cloud-config section.
+    # If empty, one DaemonSet is rendered from nodePlugin above, preserving the single-cloud defaults.
+    # nodePlugins:
+    #   - name: region-one
+    #     nodeSelector:
+    #       topology.kubernetes.io/region: region-one
+    #     extraArgs: |
+    #       - --cloud-name=region-one
+    #       - --additional-topology
+    #       - topology.kubernetes.io/region=region-one
+    nodePlugins: []
     controllerPlugin:
       replicas: 1
       strategy:
