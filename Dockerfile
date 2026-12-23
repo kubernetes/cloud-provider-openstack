@@ -14,15 +14,15 @@
 ##                               BUILD ARGS                                   ##
 ################################################################################
 # This build arg allows the specification of a custom Golang image.
-ARG GOLANG_IMAGE=golang:1.26.5
+ARG GOLANG_IMAGE=golang:1.27.0
 
 # The distroless image on which the CPI manager image is built.
 #
 # Please do not use "latest". Explicit tags should be used to provide
 # deterministic builds. Follow what kubernetes uses to build
 # kube-controller-manager. For 1.37.x this comes from:
-# https://github.com/kubernetes/kubernetes/blob/release-1.37/build/common.sh#L81
-ARG DISTROLESS_IMAGE=registry.k8s.io/build-image/go-runner:v2.4.0-go1.26.5-bookworm.0
+# https://github.com/kubernetes/kubernetes/blob/release-1.38/build/common.sh#L81
+ARG DISTROLESS_IMAGE=registry.k8s.io/build-image/go-runner:v2.4.0-go1.27.4-trixie.0
 
 # We use Alpine as the source for default CA certificates and some output
 # images
