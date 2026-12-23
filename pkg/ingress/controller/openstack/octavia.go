@@ -373,7 +373,7 @@ func (os *OpenStack) EnsureListener(ctx context.Context, name string, lbID strin
 
 		if timeoutClientData == nil && listener.TimeoutClientData != 0 || timeoutClientData != nil && *timeoutClientData != listener.TimeoutClientData ||
 			timeoutMemberData == nil && listener.TimeoutMemberData != 0 || timeoutMemberData != nil && *timeoutMemberData != listener.TimeoutMemberData ||
-			timeoutMemberConnect == nil && listener.TimeoutMemberConnect != 0 || timeoutMemberData != nil && *timeoutMemberConnect != listener.TimeoutMemberConnect ||
+			timeoutMemberConnect == nil && listener.TimeoutMemberConnect != 0 || timeoutMemberConnect != nil && *timeoutMemberConnect != listener.TimeoutMemberConnect ||
 			timeoutTCPInspect == nil && listener.TimeoutTCPInspect != 0 || timeoutTCPInspect != nil && *timeoutTCPInspect != listener.TimeoutTCPInspect {
 			updateOpts.TimeoutClientData = timeoutClientData
 			updateOpts.TimeoutMemberData = timeoutMemberData
