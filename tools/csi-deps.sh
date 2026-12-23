@@ -28,23 +28,47 @@ set -o nounset
 
 DEST=/dest
 
+# The target image uses the merged-/usr layout, where /bin, /sbin, /lib and
+# /lib64 are symlinks into /usr. Copying a real directory over one of those
+# symlinks fails, so every file is placed under its canonical /usr path in
+# ${DEST}. The original paths keep working in the target image via the
+# symlinks.
+canon() {
+    case "$1" in
+        /bin|/bin/*|/sbin|/sbin/*|/lib|/lib/*|/lib64|/lib64/*)
+            echo "/usr$1"
+            ;;
+        *)
+            echo "$1"
+            ;;
+    esac
+}
+
+# Copy files matching a glob into the canonical form of their directory
+# usage: copy_glob <dir> <pattern>
+copy_glob() {
+    mkdir -p "${DEST}$(canon "$1")"
+    cp -Lv "$1"/$2 "${DEST}$(canon "$1")/"
+}
+
 copy_deps() {
     PROG="$1"
+    TARGET="${DEST}$(canon "$PROG")"
 
-    mkdir -p "${DEST}$(dirname $PROG)"
+    mkdir -p "$(dirname "$TARGET")"
 
     if [ -d "${PROG}" ]; then
-        rsync -av "${PROG}/" "${DEST}${PROG}/"
+        rsync -av "${PROG}/" "${TARGET}/"
     else
-        cp -Lv "$PROG" "${DEST}${PROG}"
+        cp -Lv "$PROG" "${TARGET}"
     fi
 
     if [ -x ${PROG} -o $(/usr/bin/ldd "$PROG" >/dev/null) ]; then
         DEPS="$(/usr/bin/ldd "$PROG" | /bin/grep '=>' | /usr/bin/awk '{ print $3 }')"
 
         for d in $DEPS; do
-            mkdir -p "${DEST}$(dirname $d)"
-            cp -Lv "$d" "${DEST}${d}"
+            mkdir -p "${DEST}$(canon "$(dirname "$d")")"
+            cp -Lv "$d" "${DEST}$(canon "$d")"
         done
     fi
 }
@@ -53,13 +77,13 @@ copy_deps() {
 # needs for all utils
 ARCH=$(uname -m)
 if [ $ARCH = "aarch64" ] || [ $ARCH = "armv7l" ]; then
-  mkdir -p ${DEST}/lib && cp -Lv /lib/ld-linux-*.so.* ${DEST}/lib/
+  copy_glob /lib "ld-linux-*.so.*"
 elif [ $ARCH = "s390x" ]; then
-  mkdir -p ${DEST}/lib && cp -Lv /lib/ld64.so.* ${DEST}/lib/
+  copy_glob /lib "ld64.so.*"
 elif [ $ARCH = "ppc64le" ]; then
-  mkdir -p ${DEST}/lib64 && cp -Lv /lib64/ld64.so.* ${DEST}/lib64/
+  copy_glob /lib64 "ld64.so.*"
 else
-  mkdir -p ${DEST}/lib64 && cp -Lv /lib64/ld-linux-*.so.* ${DEST}/lib64/
+  copy_glob /lib64 "ld-linux-*.so.*"
 fi
 
 # Copy POSIX shell
@@ -80,20 +104,20 @@ copy_deps /sbin/blockdev
 copy_deps /sbin/dumpe2fs
 copy_deps /sbin/fsck
 copy_deps /sbin/fsck.xfs
-cp /sbin/fsck* ${DEST}/sbin/
+copy_glob /sbin "fsck*"
 copy_deps /sbin/e2fsck
 # from pkg e2fsprogs - e2image, e2label, e2scrub and etc.
-cp /sbin/e2* ${DEST}/sbin/
+copy_glob /sbin "e2*"
 copy_deps /sbin/mke2fs
 copy_deps /sbin/resize2fs
-cp /sbin/mkfs* ${DEST}/sbin/
+copy_glob /sbin "mkfs*"
 copy_deps /sbin/mkfs.xfs
 copy_deps /sbin/xfs_repair
 copy_deps /usr/sbin/xfs_growfs
 copy_deps /usr/sbin/xfs_io
-cp /usr/sbin/xfs* ${DEST}/usr/sbin/
+copy_glob /usr/sbin "xfs*"
 copy_deps /bin/btrfs
-cp /bin/btrfs* ${DEST}/bin/
+copy_glob /bin "btrfs*"
 
 # This utils are using by
 # go mod k8s.io/cloud-provider-openstack/pkg/util/mount
