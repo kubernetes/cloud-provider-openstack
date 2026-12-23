@@ -318,7 +318,7 @@ func (lbaas *LbaasV2) createOctaviaLoadBalancer(ctx context.Context, name, clust
 	}
 
 	// For external load balancer, the LoadBalancerIP is a public IP address.
-	loadBalancerIP := service.Spec.LoadBalancerIP
+	loadBalancerIP := service.Spec.LoadBalancerIP //nolint:staticcheck
 	if loadBalancerIP != "" {
 		if svcConf.internal || (svcConf.preferredIPFamily == corev1.IPv6Protocol) {
 			createOpts.VipAddress = loadBalancerIP
@@ -473,13 +473,13 @@ func getKeyValueFromServiceAnnotation(service *corev1.Service, annotationKey str
 func getStringFromServiceAnnotation(service *corev1.Service, annotationKey string, defaultSetting string) string {
 	klog.V(4).Infof("getStringFromServiceAnnotation(%s/%s, %v, %v)", service.Namespace, service.Name, annotationKey, defaultSetting)
 	if annotationValue, ok := service.Annotations[annotationKey]; ok {
-		//if there is an annotation for this setting, set the "setting" var to it
+		// if there is an annotation for this setting, set the "setting" var to it
 		// annotationValue can be empty, it is working as designed
 		// it makes possible for instance provisioning loadbalancer without floatingip
 		klog.V(4).Infof("Found a Service Annotation: %v = %v", annotationKey, annotationValue)
 		return annotationValue
 	}
-	//if there is no annotation, set "settings" var to the value from cloud config
+	// if there is no annotation, set "settings" var to the value from cloud config
 	if defaultSetting != "" {
 		klog.V(4).Infof("Could not find a Service Annotation; falling back on cloud-config setting: %v = %v", annotationKey, defaultSetting)
 	}
@@ -731,7 +731,7 @@ func (lbaas *LbaasV2) ensureFloatingIP(ctx context.Context, clusterName string, 
 
 	// second attempt: fetch floating IP specified in service Spec.LoadBalancerIP
 	// if found, associate floating IP with loadbalancer's VIP port
-	loadBalancerIP := service.Spec.LoadBalancerIP
+	loadBalancerIP := service.Spec.LoadBalancerIP //nolint:staticcheck
 	if floatIP == nil && loadBalancerIP != "" {
 		opts := floatingips.ListOpts{
 			FloatingIP: loadBalancerIP,
@@ -1002,7 +1002,7 @@ func (lbaas *LbaasV2) ensureOctaviaPool(ctx context.Context, lbID string, name s
 
 	if lbaas.opts.ProviderRequiresSerialAPICalls {
 		klog.V(2).Infof("Using serial API calls to update members for pool %s", pool.ID)
-		var nodePort = int(port.NodePort)
+		nodePort := int(port.NodePort)
 
 		if err := openstackutil.SeriallyReconcilePoolMembers(ctx, lbaas.lb, pool, nodePort, lbID, nodes); err != nil {
 			return nil, err
@@ -1938,7 +1938,7 @@ func (lbaas *LbaasV2) EnsureLoadBalancer(ctx context.Context, clusterName string
 }
 
 func (lbaas *LbaasV2) listSubnetsForNetwork(ctx context.Context, networkID string, tweak ...TweakSubNetListOpsFunction) ([]subnets.Subnet, error) {
-	var opts = subnets.ListOpts{NetworkID: networkID}
+	opts := subnets.ListOpts{NetworkID: networkID}
 	for _, f := range tweak {
 		if f != nil {
 			f(&opts)
@@ -2263,7 +2263,6 @@ func GetLoadBalancerSourceRanges(service *corev1.Service, preferredIPFamily core
 	if len(service.Spec.LoadBalancerSourceRanges) > 0 {
 		specs := service.Spec.LoadBalancerSourceRanges
 		ipnets, err := netsets.ParseIPNets(specs...)
-
 		if err != nil {
 			return nil, fmt.Errorf("service.Spec.LoadBalancerSourceRanges: %v is not valid. Expecting a list of IP ranges. For example, 10.0.0.0/24. Error msg: %v", specs, err)
 		}

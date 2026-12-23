@@ -376,7 +376,9 @@ func (os *OpenStack) LoadBalancer() (cloudprovider.LoadBalancer, bool) {
 }
 
 // Zones indicates that we support zones
-// DEPRECATED: Zones is deprecated in favor of retrieving zone/region information from InstancesV2.
+// Deprecated: Zones is deprecated in favor of retrieving zone/region information from InstancesV2.
+//
+//nolint:staticcheck
 func (os *OpenStack) Zones() (cloudprovider.Zones, bool) {
 	return nil, false
 }
