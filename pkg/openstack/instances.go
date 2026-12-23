@@ -30,7 +30,7 @@ import (
 	"github.com/gophercloud/gophercloud/v2/pagination"
 
 	v1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	cloudprovider "k8s.io/cloud-provider"
 	"k8s.io/cloud-provider-openstack/pkg/client"
 	"k8s.io/cloud-provider-openstack/pkg/metrics"
@@ -310,7 +310,7 @@ func getAdditionalLabels(srv *servers.Server) map[string]string {
 }
 
 func isValidLabelValue(v string) bool {
-	if errs := validation.IsValidLabelValue(v); len(errs) != 0 {
+	if errs := content.IsLabelValue(v); len(errs) != 0 {
 		return false
 	}
 	return true

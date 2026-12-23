@@ -134,6 +134,8 @@ def find_last_chart_tag(chart_name: str) -> str | None:
 def load_chart(path: Path) -> tuple[YAML, dict]:
     yaml = YAML()
     yaml.preserve_quotes = True
+    # Do not wrap icon URL line
+    yaml.width = 110
     with path.open() as f:
         return yaml, yaml.load(f)
 
