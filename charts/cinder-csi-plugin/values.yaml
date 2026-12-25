@@ -207,6 +207,21 @@ secret:
 #      trust-id=trust-id
 #      region=RegionOne
 #      ca-file=/etc/cacert/ca-bundle.crt
+  # Optional separate secret for the node plugin. Only used when "enabled" is true.
+  # With the default nova attach mode the node service reads only the [BlockStorage] and [Metadata]
+  # sections of the cloud config and never calls the OpenStack API, so this secret does not need
+  # credentials and they are not exposed on every node. Leave "name" empty to mount the main secret.
+  # Not supported with csi.osbrickSidecar.enabled: in direct attach mode the node service
+  # authenticates to OpenStack and needs the full cloud config.
+  nodePlugin:
+    name: ""
+    create: false
+#    data:
+#      cloud.conf: |-
+#        [BlockStorage]
+#        rescan-on-resize=true
+#        [Metadata]
+#        search-order=configDrive,metadataService
 
 storageClass:
   enabled: true
