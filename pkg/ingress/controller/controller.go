@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -36,6 +37,7 @@ import (
 	log "github.com/sirupsen/logrus"
 	apiv1 "k8s.io/api/core/v1"
 	nwv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimetav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -77,6 +79,11 @@ const (
 	UpdateEvent EventType = "UPDATE"
 	// DeleteEvent event associated when an object is removed from an informer
 	DeleteEvent EventType = "DELETE"
+	// CertificateEvent event associated with a change of a secret that an Ingress uses for TLS
+	CertificateEvent EventType = "CERTIFICATE"
+
+	// certificateRetryInterval is the time after which a failed update of a certificate is tried again.
+	certificateRetryInterval = time.Minute
 
 	// IngressKey picks a specific "class" for the Ingress.
 	// The controller only processes Ingresses with this annotation either
@@ -143,8 +150,10 @@ const (
 	// IngressSecretKeyName is private key name defined in the secret data.
 	IngressSecretKeyName = "tls.key"
 
-	// BarbicanSecretNameTemplate is the name format string to create Barbican secret.
-	BarbicanSecretNameTemplate = "kube_ingress_%s_%s_%s_%s"
+	// BarbicanSecretNamePrefixTemplate is the format string of the prefix that the names of all the Barbican secrets
+	// of an Ingress have. The names of Kubernetes resources don't contain underscores, so the trailing one makes sure
+	// that the prefix doesn't match the secrets of another Ingress.
+	BarbicanSecretNamePrefixTemplate = "kube_ingress_%s_%s_%s_"
 )
 
 // EventType type of event associated with an informer
@@ -168,6 +177,7 @@ type Controller struct {
 	serviceListerSynced cache.InformerSynced
 	nodeLister          corelisters.NodeLister
 	nodeListerSynced    cache.InformerSynced
+	secretListerSynced  cache.InformerSynced
 	osClient            *openstack.OpenStack
 	kubeClient          kubernetes.Interface
 	config              config.Config
@@ -411,7 +421,74 @@ func NewController(conf config.Config) *Controller {
 	controller.ingressLister = ingInformer.Lister()
 	controller.ingressListerSynced = ingInformer.Informer().HasSynced
 
+	secretInformer := kubeInformerFactory.Core().V1().Secrets().Informer()
+	if err = secretInformer.SetTransform(stripSecret); err != nil {
+		log.WithFields(log.Fields{"error": err}).Fatal("failed to initialize secret informer")
+	}
+	if _, err = secretInformer.AddEventHandler(controller.secretEventHandler()); err != nil {
+		log.WithFields(log.Fields{"error": err}).Fatal("failed to initialize secret informer")
+	}
+	controller.secretListerSynced = secretInformer.HasSynced
+
 	return controller
+}
+
+// stripSecret removes everything that the controller doesn't need to notice a change of a secret, so that the cache
+// neither holds sensitive data nor needs much memory.
+func stripSecret(obj interface{}) (interface{}, error) {
+	secret, ok := obj.(*apiv1.Secret)
+	if !ok {
+		return obj, nil
+	}
+
+	return &apiv1.Secret{
+		ObjectMeta: apimetav1.ObjectMeta{
+			Name:            secret.Name,
+			Namespace:       secret.Namespace,
+			UID:             secret.UID,
+			ResourceVersion: secret.ResourceVersion,
+		},
+		Type: secret.Type,
+	}, nil
+}
+
+// secretEventHandler returns the handler that updates the Ingresses using a secret that was created or changed.
+func (c *Controller) secretEventHandler() cache.ResourceEventHandler {
+	return cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj interface{}, isInInitialList bool) {
+			// The Ingresses are all handled when the controller starts.
+			if !isInInitialList {
+				c.enqueueIngressesForSecret(obj.(*apiv1.Secret))
+			}
+		},
+		UpdateFunc: func(old, new interface{}) {
+			secret := new.(*apiv1.Secret)
+			if secret.ResourceVersion != old.(*apiv1.Secret).ResourceVersion {
+				c.enqueueIngressesForSecret(secret)
+			}
+		},
+	}
+}
+
+// enqueueIngressesForSecret queues all the Ingresses that use the secret for TLS.
+func (c *Controller) enqueueIngressesForSecret(secret *apiv1.Secret) {
+	ings, err := c.ingressLister.Ingresses(secret.Namespace).List(labels.Everything())
+	if err != nil {
+		utilruntime.HandleError(fmt.Errorf("failed to list ingresses in namespace %s: %v", secret.Namespace, err))
+		return
+	}
+
+	for _, ing := range ings {
+		if !IsValid(ing) {
+			continue
+		}
+		for _, tls := range ing.Spec.TLS {
+			if tls.SecretName == secret.Name {
+				c.queue.Add(Event{Obj: cache.ObjectName{Namespace: ing.Namespace, Name: ing.Name}, Type: CertificateEvent})
+				break
+			}
+		}
+	}
 }
 
 // Start starts the openstack ingress controller.
@@ -423,7 +500,7 @@ func (c *Controller) Start(ctx context.Context) {
 	go c.informer.Start(ctx.Done())
 
 	// wait for the caches to synchronize before starting the worker
-	if !cache.WaitForCacheSync(ctx.Done(), c.ingressListerSynced, c.serviceListerSynced, c.nodeListerSynced) {
+	if !cache.WaitForCacheSync(ctx.Done(), c.ingressListerSynced, c.serviceListerSynced, c.nodeListerSynced, c.secretListerSynced) {
 		utilruntime.HandleError(fmt.Errorf("timed out waiting for caches to sync"))
 		return
 	}
@@ -542,7 +619,41 @@ func (c *Controller) processNextItem(ctx context.Context) bool {
 	return true
 }
 
+// processCertificateEvent makes sure that the load balancer of an Ingress uses the current certificates.
+func (c *Controller) processCertificateEvent(ctx context.Context, event Event) {
+	name := event.Obj.(cache.ObjectName)
+	logger := log.WithFields(log.Fields{"ingress": name.String()})
+
+	ing, err := c.ingressLister.Ingresses(name.Namespace).Get(name.Name)
+	if err != nil {
+		if !apierrors.IsNotFound(err) {
+			utilruntime.HandleError(fmt.Errorf("failed to get ingress %s: %v", name, err))
+		}
+		return
+	}
+	if !IsValid(ing) {
+		return
+	}
+
+	logger.Info("updating certificates of ingress")
+
+	if err := c.ensureIngress(ctx, ing); err != nil {
+		utilruntime.HandleError(fmt.Errorf("failed to update certificates for ingress %s: %v", name, err))
+		c.recorder.Event(ing, apiv1.EventTypeWarning, "Failed", fmt.Sprintf("Failed to update certificates for ingress %s: %v", name, err))
+		// Nothing else would notice that the old certificate is still in use until it expires.
+		c.queue.AddAfter(event, certificateRetryInterval)
+		return
+	}
+
+	logger.Info("certificates of ingress updated")
+}
+
 func (c *Controller) processItem(ctx context.Context, event Event) error {
+	if event.Type == CertificateEvent {
+		c.processCertificateEvent(ctx, event)
+		return nil
+	}
+
 	ing := event.Obj.(*nwv1.Ingress)
 	key := fmt.Sprintf("%s/%s", ing.Namespace, ing.Name)
 	logger := log.WithFields(log.Fields{"ingress": key})
@@ -651,8 +762,8 @@ func (c *Controller) deleteIngress(ctx context.Context, ing *nwv1.Ingress) error
 
 	// Delete Barbican secrets
 	if c.osClient.Barbican != nil && ing.Spec.TLS != nil {
-		nameFilter := fmt.Sprintf("kube_ingress_%s_%s_%s", c.config.ClusterName, ing.Namespace, ing.Name)
-		if err := openstackutil.DeleteSecrets(ctx, c.osClient.Barbican, nameFilter); err != nil {
+		namePrefix := fmt.Sprintf(BarbicanSecretNamePrefixTemplate, c.config.ClusterName, ing.Namespace, ing.Name)
+		if err := openstackutil.DeleteSecrets(ctx, c.osClient.Barbican, namePrefix); err != nil {
 			return fmt.Errorf("failed to remove Barbican secrets: %v", err)
 		}
 
@@ -662,7 +773,19 @@ func (c *Controller) deleteIngress(ctx context.Context, ing *nwv1.Ingress) error
 	return err
 }
 
-func (c *Controller) toBarbicanSecret(ctx context.Context, name string, namespace string, toSecretName string) (string, error) {
+// barbicanSecretName returns the name of the Barbican secret for a certificate. Barbican secrets can't be changed, so a
+// renewed certificate needs another one. The bundle has random salts, hence the hash is of what it's made from.
+func barbicanSecretName(namePrefix string, secret *apiv1.Secret) string {
+	hash := sha256.New()
+	for _, key := range []string{IngressSecretCertName, IngressSecretKeyName} {
+		sum := sha256.Sum256(secret.Data[key])
+		hash.Write(sum[:])
+	}
+
+	return fmt.Sprintf("%s%s_%x", namePrefix, secret.Name, hash.Sum(nil)[:8])
+}
+
+func (c *Controller) toBarbicanSecret(ctx context.Context, name string, namespace string, toSecretNamePrefix string) (string, error) {
 	secret, err := c.kubeClient.CoreV1().Secrets(namespace).Get(ctx, name, apimetav1.GetOptions{})
 	if err != nil {
 		// TODO(lingxiankong): Creating secret on the fly not supported yet.
@@ -701,7 +824,7 @@ func (c *Controller) toBarbicanSecret(ctx context.Context, name string, namespac
 	}
 	encoded := base64.StdEncoding.EncodeToString(pfxData)
 
-	return openstackutil.EnsureSecret(ctx, c.osClient.Barbican, toSecretName, "application/octet-stream", encoded)
+	return openstackutil.EnsureSecret(ctx, c.osClient.Barbican, barbicanSecretName(toSecretNamePrefix, secret), "application/octet-stream", encoded)
 }
 
 func (c *Controller) ensureIngress(ctx context.Context, ing *nwv1.Ingress) error {
@@ -723,37 +846,23 @@ func (c *Controller) ensureIngress(ctx context.Context, ing *nwv1.Ingress) error
 
 	logger := log.WithFields(log.Fields{"ingress": ingfullName, "lbID": lb.ID})
 
-	if strings.Contains(lb.Description, ing.ResourceVersion) {
+	// The certificates may have changed even if the ingress didn't.
+	ingressChanged := !strings.Contains(lb.Description, ing.ResourceVersion)
+	if !ingressChanged && len(ing.Spec.TLS) == 0 {
 		logger.Info("ingress not changed")
 		return nil
 	}
 
-	var nodePorts []int
-	var sgID string
-
-	if c.config.Octavia.ManageSecurityGroups {
-		logger.Info("ensuring security group")
-
-		sgDescription := fmt.Sprintf("Security group created for Ingress %s from cluster %s", ingfullName, clusterName)
-		sgTags := []string{IngressControllerTag, fmt.Sprintf("%s_%s", ingNamespace, ingName)}
-		sgID, err = c.osClient.EnsureSecurityGroup(ctx, false, resName, sgDescription, sgTags)
-		if err != nil {
-			return fmt.Errorf("failed to prepare the security group for the ingress %s: %v", ingfullName, err)
-		}
-
-		logger.WithFields(log.Fields{"sgID": sgID}).Info("ensured security group")
-	}
-
 	// Convert kubernetes secrets to barbican ones
 	var secretRefs []string
+	secretNamePrefix := fmt.Sprintf(BarbicanSecretNamePrefixTemplate, clusterName, ingNamespace, ingName)
 	for _, tls := range ing.Spec.TLS {
-		secretName := fmt.Sprintf(BarbicanSecretNameTemplate, clusterName, ingNamespace, ingName, tls.SecretName)
-		secretRef, err := c.toBarbicanSecret(ctx, tls.SecretName, ingNamespace, secretName)
+		secretRef, err := c.toBarbicanSecret(ctx, tls.SecretName, ingNamespace, secretNamePrefix)
 		if err != nil {
 			return fmt.Errorf("failed to create Barbican secret: %v", err)
 		}
 
-		logger.WithFields(log.Fields{"secretName": secretName, "secretRef": secretRef}).Info("secret created in Barbican")
+		logger.WithFields(log.Fields{"secretName": tls.SecretName, "secretRef": secretRef}).Info("ensured secret in Barbican")
 
 		secretRefs = append(secretRefs, secretRef)
 	}
@@ -773,6 +882,34 @@ func (c *Controller) ensureIngress(ctx context.Context, ing *nwv1.Ingress) error
 	listener, err := c.osClient.EnsureListener(ctx, resName, lb.ID, secretRefs, listenerAllowedCIDRs, timeoutClientData, timeoutMemberData, timeoutTCPInspect, timeoutMemberConnect)
 	if err != nil {
 		return err
+	}
+
+	// The listener doesn't use the secrets of former certificates any more.
+	if len(secretRefs) > 0 {
+		if err := openstackutil.DeleteSecrets(ctx, c.osClient.Barbican, secretNamePrefix, secretRefs...); err != nil {
+			return fmt.Errorf("failed to remove former Barbican secrets: %v", err)
+		}
+	}
+
+	if !ingressChanged {
+		logger.Info("ingress not changed")
+		return nil
+	}
+
+	var nodePorts []int
+	var sgID string
+
+	if c.config.Octavia.ManageSecurityGroups {
+		logger.Info("ensuring security group")
+
+		sgDescription := fmt.Sprintf("Security group created for Ingress %s from cluster %s", ingfullName, clusterName)
+		sgTags := []string{IngressControllerTag, fmt.Sprintf("%s_%s", ingNamespace, ingName)}
+		sgID, err = c.osClient.EnsureSecurityGroup(ctx, false, resName, sgDescription, sgTags)
+		if err != nil {
+			return fmt.Errorf("failed to prepare the security group for the ingress %s: %v", ingfullName, err)
+		}
+
+		logger.WithFields(log.Fields{"sgID": sgID}).Info("ensured security group")
 	}
 
 	// get nodes information and prepare update member params.

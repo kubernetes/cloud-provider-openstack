@@ -19,6 +19,7 @@ package openstack
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gophercloud/gophercloud/v2"
@@ -97,8 +98,8 @@ func ParseSecretID(ref string) (string, error) {
 	return parts[len(parts)-1], nil
 }
 
-// DeleteSecrets deletes all the secrets that including the name string.
-func DeleteSecrets(ctx context.Context, client *gophercloud.ServiceClient, partName string) error {
+// DeleteSecrets deletes all the secrets whose name starts with the prefix, except those in keepRefs.
+func DeleteSecrets(ctx context.Context, client *gophercloud.ServiceClient, namePrefix string, keepRefs ...string) error {
 	listOpts := secrets.ListOpts{
 		SecretType: secrets.OpaqueSecret,
 	}
@@ -112,11 +113,24 @@ func DeleteSecrets(ctx context.Context, client *gophercloud.ServiceClient, partN
 		return err
 	}
 
+	// The host in the references may differ between the requests, so the IDs are compared.
+	var keepIDs []string
+	for _, ref := range keepRefs {
+		secretID, err := ParseSecretID(ref)
+		if err != nil {
+			return err
+		}
+		keepIDs = append(keepIDs, secretID)
+	}
+
 	for _, s := range allSecrets {
-		if strings.Contains(s.Name, partName) {
+		if strings.HasPrefix(s.Name, namePrefix) {
 			secretID, err := ParseSecretID(s.SecretRef)
 			if err != nil {
 				return err
+			}
+			if slices.Contains(keepIDs, secretID) {
+				continue
 			}
 			mc := metrics.NewMetricContext("secret", "delete")
 			err = secrets.Delete(ctx, client, secretID).ExtractErr()
