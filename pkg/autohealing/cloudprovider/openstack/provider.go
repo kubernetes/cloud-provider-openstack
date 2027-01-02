@@ -19,6 +19,7 @@ package openstack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -369,6 +370,8 @@ func (provider CloudProvider) Repair(ctx context.Context, nodes []healthcheck.No
 	}
 
 	firstTimeRebootNodes := make(map[string]healthcheck.NodeInfo)
+	failedResizes := sets.NewString()
+	var resizeErrs []error
 
 	err := provider.UpdateHealthStatus(ctx, masters, workers)
 	if err != nil {
@@ -419,14 +422,15 @@ func (provider CloudProvider) Repair(ctx context.Context, nodes []healthcheck.No
 				NodesToRemove: nodesToReplace.List(),
 			}
 
-			clusters.Resize(ctx, provider.Magnum, clusterName, opts)
+			err = clusters.Resize(ctx, provider.Magnum, clusterName, opts).Err
 			// Wait 10 seconds to make sure Magnum has already got the request
 			// to avoid sending all of the resize API calls at the same time.
 			time.Sleep(10 * time.Second)
-			// TODO: Ignore the result value until https://github.com/gophercloud/gophercloud/pull/1649 is merged.
-			//if ret.Err != nil {
-			//	return fmt.Errorf("failed to resize cluster %s, error: %v", clusterName, ret.Err)
-			//}
+			if err != nil {
+				failedResizes.Insert(serverID)
+				resizeErrs = append(resizeErrs, fmt.Errorf("failed to resize cluster %s to replace node %s: %w", clusterName, serverID, err))
+				continue
+			}
 
 			delete(unHealthyNodes, serverID)
 			log.Infof("Cluster %s resized", clusterName)
@@ -514,12 +518,15 @@ func (provider CloudProvider) Repair(ctx context.Context, nodes []healthcheck.No
 			log.Infof("Skip node delete for %s because it's repaired by reboot", serverID)
 			continue
 		}
+		if failedResizes.Has(serverID) {
+			continue
+		}
 		if err := provider.KubeClient.CoreV1().Nodes().Delete(ctx, n.KubeNode.Name, metav1.DeleteOptions{}); err != nil {
 			log.Errorf("Failed to remove the node %s from cluster, error: %v", n.KubeNode.Name, err)
 		}
 	}
 
-	return nil
+	return errors.Join(resizeErrs...)
 }
 
 func (provider CloudProvider) getNodeGroup(ctx context.Context, clusterName string, node healthcheck.NodeInfo) (nodegroups.NodeGroup, error) {
